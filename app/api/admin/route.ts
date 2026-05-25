@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { getAdminSession } from "@/lib/auth";
 
 const DEMO_CONSULTATIONS = [
   {
@@ -37,11 +38,15 @@ const DEMO_LEADS = [
 ];
 
 export async function GET(req: NextRequest) {
+  const session = await getAdminSession();
+  if (!session) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
   const { searchParams } = new URL(req.url);
   const type = searchParams.get("type");
 
   if (!process.env.POSTGRES_URL) {
-    // Return demo data when DB not configured
     if (type === "leads") return NextResponse.json({ data: DEMO_LEADS });
     return NextResponse.json({ data: DEMO_CONSULTATIONS });
   }

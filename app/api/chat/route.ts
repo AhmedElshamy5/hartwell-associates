@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { rateLimit } from "@/lib/rate-limit";
 
 const SYSTEM_PROMPT = `You are the Hartwell Assistant for Hartwell & Associates, a premier Chicago law firm. You provide helpful guidance to potential clients — not legal advice.
 
@@ -34,16 +35,54 @@ RULES:
 - Keep responses concise — 2-4 sentences unless more detail is clearly needed
 - Never make guarantees about case outcomes`;
 
+const MAX_MESSAGES = 20;
+const MAX_CONTENT_LEN = 2000;
+const ALLOWED_ROLES = new Set(["user", "assistant"]);
+
+type ChatMessage = { role: "user" | "assistant"; content: string };
+
+function sanitize(input: unknown): ChatMessage[] | null {
+  if (!Array.isArray(input) || input.length === 0 || input.length > MAX_MESSAGES) return null;
+  const out: ChatMessage[] = [];
+  for (const m of input) {
+    if (!m || typeof m !== "object") return null;
+    const role = (m as { role?: unknown }).role;
+    const content = (m as { content?: unknown }).content;
+    if (typeof role !== "string" || !ALLOWED_ROLES.has(role)) return null;
+    if (typeof content !== "string" || content.length === 0 || content.length > MAX_CONTENT_LEN) return null;
+    out.push({ role: role as "user" | "assistant", content });
+  }
+  return out;
+}
+
 export async function POST(req: NextRequest) {
+  const limit = rateLimit(req, "chat", { limit: 20, windowMs: 60 * 1000 });
+  if (!limit.ok) {
+    return NextResponse.json(
+      { message: "You're sending messages too quickly. Please slow down." },
+      { status: 429, headers: { "Retry-After": String(limit.retryAfter) } },
+    );
+  }
+
   try {
-    const body = await req.json();
-    const { messages, leadCapture } = body;
+    let body: unknown;
+    try {
+      body = await req.json();
+    } catch {
+      return NextResponse.json({ error: "Invalid request" }, { status: 400 });
+    }
+
+    const messages = sanitize((body as { messages?: unknown })?.messages);
+    if (!messages) {
+      return NextResponse.json({ error: "Invalid messages" }, { status: 400 });
+    }
+    const leadCapture = (body as { leadCapture?: { active?: boolean } })?.leadCapture;
 
     const apiKey = process.env.OPENROUTER_API_KEY;
     if (!apiKey) {
       return NextResponse.json(
         { message: "Chatbot is not configured. Please call us at (312) 555-0187." },
-        { status: 200 }
+        { status: 200 },
       );
     }
 
@@ -58,13 +97,7 @@ export async function POST(req: NextRequest) {
       body: JSON.stringify({
         model: "anthropic/claude-3-haiku",
         max_tokens: 512,
-        messages: [
-          { role: "system", content: SYSTEM_PROMPT },
-          ...messages.map((m: { role: string; content: string }) => ({
-            role: m.role,
-            content: m.content,
-          })),
-        ],
+        messages: [{ role: "system", content: SYSTEM_PROMPT }, ...messages],
       }),
     });
 
@@ -77,7 +110,6 @@ export async function POST(req: NextRequest) {
       data.choices?.[0]?.message?.content ??
       "I'm having trouble responding right now. Please call us at (312) 555-0187.";
 
-    // Simple lead capture detection
     let leadCaptureUpdate = leadCapture;
     const lastUserMsg = messages[messages.length - 1]?.content?.toLowerCase() ?? "";
     if (
@@ -94,11 +126,8 @@ export async function POST(req: NextRequest) {
   } catch (error) {
     console.error("Chat API error:", error);
     return NextResponse.json(
-      {
-        message:
-          "I'm having difficulty responding right now. Please call us directly at (312) 555-0187.",
-      },
-      { status: 200 }
+      { message: "I'm having difficulty responding right now. Please call us directly at (312) 555-0187." },
+      { status: 200 },
     );
   }
 }

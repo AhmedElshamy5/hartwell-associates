@@ -1,8 +1,9 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
+import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
-import { Users, MessageSquare, FileText, Clock, RefreshCw, Lock } from "lucide-react";
+import { Users, MessageSquare, FileText, Clock, RefreshCw, LogOut } from "lucide-react";
 
 interface Consultation {
   id: string;
@@ -26,32 +27,23 @@ interface ChatLead {
 }
 
 export default function AdminDashboard() {
-  const [authed, setAuthed] = useState(false);
-  const [password, setPassword] = useState("");
-  const [authError, setAuthError] = useState("");
+  const router = useRouter();
   const [consultations, setConsultations] = useState<Consultation[]>([]);
   const [leads, setLeads] = useState<ChatLead[]>([]);
   const [loading, setLoading] = useState(false);
   const [activeTab, setActiveTab] = useState<"consultations" | "leads">("consultations");
 
-  function handleLogin(e: React.FormEvent) {
-    e.preventDefault();
-    const adminPassword = process.env.NEXT_PUBLIC_ADMIN_PASSWORD ?? "hartwell2025";
-    if (password === adminPassword) {
-      setAuthed(true);
-      loadData();
-    } else {
-      setAuthError("Incorrect password.");
-    }
-  }
-
-  async function loadData() {
+  const loadData = useCallback(async () => {
     setLoading(true);
     try {
       const [consultsRes, leadsRes] = await Promise.all([
         fetch("/api/admin?type=consultations"),
         fetch("/api/admin?type=leads"),
       ]);
+      if (consultsRes.status === 401 || leadsRes.status === 401) {
+        router.replace("/admin/login");
+        return;
+      }
       const consultsData = await consultsRes.json();
       const leadsData = await leadsRes.json();
       if (consultsData.data) setConsultations(consultsData.data);
@@ -61,55 +53,23 @@ export default function AdminDashboard() {
     } finally {
       setLoading(false);
     }
-  }
+  }, [router]);
 
-  if (!authed) {
-    return (
-      <div className="min-h-screen bg-[#1C1C1E] flex items-center justify-center px-4">
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="w-full max-w-sm"
-        >
-          <div className="flex items-center justify-center gap-3 mb-8">
-            <Lock size={20} className="text-[#C9A84C]" />
-            <h1
-              className="text-2xl text-white"
-              style={{ fontFamily: "var(--font-cormorant)" }}
-            >
-              Admin Access
-            </h1>
-          </div>
-          <form onSubmit={handleLogin} className="space-y-4">
-            <input
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="Enter admin password"
-              className="w-full bg-white/5 border border-white/10 px-4 py-3 text-white text-sm focus:outline-none focus:border-[#C9A84C] transition-colors"
-              style={{ fontFamily: "var(--font-inter)" }}
-            />
-            {authError && (
-              <p className="text-red-400 text-xs" style={{ fontFamily: "var(--font-inter)" }}>
-                {authError}
-              </p>
-            )}
-            <button
-              type="submit"
-              className="w-full bg-[#C9A84C] text-[#1C1C1E] py-3 text-sm font-semibold tracking-wide hover:bg-[#E8C97A] transition-colors"
-              style={{ fontFamily: "var(--font-inter)" }}
-            >
-              Access Dashboard
-            </button>
-          </form>
-        </motion.div>
-      </div>
-    );
+  useEffect(() => {
+    loadData();
+  }, [loadData]);
+
+  async function handleLogout() {
+    try {
+      await fetch("/api/admin/logout", { method: "POST" });
+    } finally {
+      router.replace("/admin/login");
+      router.refresh();
+    }
   }
 
   return (
     <div className="min-h-screen bg-[#1C1C1E]">
-      {/* Header */}
       <header className="border-b border-white/10 px-6 lg:px-12 py-5 flex items-center justify-between">
         <div>
           <h1
@@ -125,18 +85,27 @@ export default function AdminDashboard() {
             Consultation & Lead Management
           </p>
         </div>
-        <button
-          onClick={loadData}
-          className="flex items-center gap-2 text-xs text-white/40 hover:text-[#C9A84C] transition-colors"
-          style={{ fontFamily: "var(--font-inter)" }}
-        >
-          <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
-          Refresh
-        </button>
+        <div className="flex items-center gap-4">
+          <button
+            onClick={loadData}
+            className="flex items-center gap-2 text-xs text-white/40 hover:text-[#C9A84C] transition-colors"
+            style={{ fontFamily: "var(--font-inter)" }}
+          >
+            <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
+            Refresh
+          </button>
+          <button
+            onClick={handleLogout}
+            className="flex items-center gap-2 text-xs text-white/40 hover:text-red-400 transition-colors"
+            style={{ fontFamily: "var(--font-inter)" }}
+          >
+            <LogOut size={14} />
+            Sign out
+          </button>
+        </div>
       </header>
 
       <div className="max-w-6xl mx-auto px-6 lg:px-12 py-10">
-        {/* Stats */}
         <div className="grid grid-cols-3 gap-6 mb-10">
           {[
             {
@@ -172,7 +141,6 @@ export default function AdminDashboard() {
           ))}
         </div>
 
-        {/* Tabs */}
         <div className="flex gap-0 mb-8 border-b border-white/10">
           {[
             { key: "consultations", label: "Consultations", count: consultations.length },
@@ -193,7 +161,6 @@ export default function AdminDashboard() {
           ))}
         </div>
 
-        {/* Table */}
         {activeTab === "consultations" ? (
           <div className="space-y-3">
             {loading ? (
